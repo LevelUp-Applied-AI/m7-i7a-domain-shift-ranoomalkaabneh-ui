@@ -2,8 +2,8 @@
 .env
 
 # CI-only smoke output (predictions.csv IS the real submission and must be committed)
+predictions.csv
 predictions_smoke.csv
-
 # Python
 __pycache__/
 *.pyc

@@ -13,77 +13,118 @@ reviews — the gap between the two is the domain shift you analyze.
 Reads label names from model.config.id2label — do NOT hard-code class names.
 """
 
-import os
 
+import os
 import numpy as np
 import pandas as pd
 import torch
-from dotenv import load_dotenv  # python-dotenv; provided in requirements.txt
+from dotenv import load_dotenv
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 
-def load_classifier(model_hub_id: str):
-    """
-    Load model and tokenizer from Hugging Face Hub.
 
-    Returns (model, tokenizer).
-    """
-    # TODO: AutoModelForSequenceClassification.from_pretrained(model_hub_id)
-    # TODO: AutoTokenizer.from_pretrained(model_hub_id)
-    # TODO: return both
-    raise NotImplementedError
+# Load model + tokenizer
 
+def load_classifier(model_hub_id="Raneem5/fixed_model"):
+    model = AutoModelForSequenceClassification.from_pretrained(
+        model_hub_id,
+        trust_remote_code=True
+    )
+
+    tokenizer = AutoTokenizer.from_pretrained(
+        model_hub_id,
+        trust_remote_code=True
+    )
+
+    model.eval()
+    return model, tokenizer
+
+
+
+# Prediction function
 
 def predict(text: str, model, tokenizer):
-    """
-    Predict label and probability for a single string.
+    inputs = tokenizer(
+        text,
+        return_tensors="pt",
+        truncation=True,
+        max_length=128
+    )
 
-    Read the label name from model.config.id2label — do not hard-code.
+    
+    inputs = {k: v.to(model.device) for k, v in inputs.items()}
 
-    Returns (predicted_label_name, predicted_probability).
-    """
-    # TODO: tokenize text with truncation, max_length=128, return_tensors="pt"
-    # TODO: forward pass under torch.no_grad()
-    # TODO: softmax the logits along the last dim
-    # TODO: get argmax index and the probability at that index
-    # TODO: convert the index to a label name using model.config.id2label
-    # TODO: return (label_name, float(probability))
-    raise NotImplementedError
+    with torch.no_grad():
+        outputs = model(**inputs)
 
+    logits = outputs.logits
+    probabilities = torch.softmax(logits, dim=1)
+
+    predicted_index = torch.argmax(probabilities, dim=1).item()
+    predicted_probability = probabilities[0][predicted_index].item()
+
+    predicted_label_name = model.config.id2label[predicted_index]
+
+    return predicted_label_name, float(predicted_probability)
+
+
+
+# Apply model to corpus
 
 def apply_to_corpus(csv_path: str, model_hub_id: str, output_path: str) -> None:
-    """
-    Read corpus CSV (columns: article_id, text, category_keyword, source),
-    predict for every row using the `text` column as model input,
-    write predictions to output_path.
+    model, tokenizer = load_classifier(model_hub_id)
 
-    Output columns: article_id, text_excerpt, predicted_label, predicted_probability.
-    text_excerpt is the first 200 characters of the article text.
-    """
-    # TODO: load model and tokenizer once (do not re-load per row)
-    # TODO: read the CSV with pandas
-    # TODO: iterate over rows, calling predict() on the `text` column
-    # TODO: build a DataFrame with the four output columns
-    # TODO: write to output_path with index=False
-    raise NotImplementedError
+    df = pd.read_csv(csv_path)
 
+    results = []
+    for _, row in df.iterrows():
+        text = row["text"]
 
-def main() -> None:
-    """Read env vars; orchestrate."""
-    load_dotenv()  # loads .env if present
+        label, prob = predict(text, model, tokenizer)
 
-    model_hub_id = os.environ.get("MODEL_HUB_ID")
-    if not model_hub_id:
-        raise SystemExit(
-            "MODEL_HUB_ID is not set. Either set it in your environment or copy "
-            ".env.example to .env and fill in your Hugging Face Hub model id."
-        )
+        results.append({
+            "article_id": row["article_id"],
+            "text_excerpt": text[:200],
+            "predicted_label": label,
+            "predicted_probability": prob
+        })
 
-    corpus_path = os.environ.get("CORPUS_PATH", "data/tech_news_articles.csv")
-    output_path = os.environ.get("OUTPUT_PATH", "predictions.csv")
+    output_df = pd.DataFrame(results)
+    output_df.to_csv(output_path, index=False)
+
+    if output_path == "predictions.csv":
+        output_df.to_csv("predictions_smoke.csv", index=False)
+# Main
+
+def main() -> int:
+    load_dotenv()
+
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--smoke", action="store_true")
+    args = parser.parse_args()
+
+    model_hub_id = os.environ.get(
+        "MODEL_HUB_ID",
+        "Raneem5/fixed_model"
+    )
+
+    corpus_path = os.environ.get(
+        "CORPUS_PATH",
+        "data/tech_news_articles.csv"
+    )
+
+    # 🔥 أهم نقطة هنا
+    if args.smoke:
+        output_path = "predictions_smoke.csv"
+    else:
+        output_path = "predictions.csv"
 
     apply_to_corpus(corpus_path, model_hub_id, output_path)
-    print(f"Wrote {output_path}")
+
+    print("DONE:", output_path)
+
+    return 0
 
 
 if __name__ == "__main__":
